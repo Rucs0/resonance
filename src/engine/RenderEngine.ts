@@ -50,9 +50,14 @@ export class RenderEngine {
   private time = 0
   private readonly noise3D = createFlowNoise()
   private paletteHsl: { h: number; s: number; l: number }[]
+  private readonly maxFlowParticles: number
+  private readonly maxSparkParticles: number
 
-  constructor(initialPalette: string[]) {
+  /** @param particleBudgetScale Scales pool sizes down for weaker devices (see deviceTier.ts). */
+  constructor(initialPalette: string[], particleBudgetScale = 1) {
     this.paletteHsl = initialPalette.map(hexToHsl)
+    this.maxFlowParticles = Math.round(MAX_FLOW_PARTICLES * particleBudgetScale)
+    this.maxSparkParticles = Math.round(MAX_SPARK_PARTICLES * particleBudgetScale)
   }
 
   /** Swaps the active palette. Existing particles keep their color until they
@@ -70,8 +75,8 @@ export class RenderEngine {
     if (this.width === 0 || this.height === 0) return
     this.time += dt
 
-    const flowTarget = Math.round(MAX_FLOW_PARTICLES * (0.15 + 0.85 * bands.amplitude))
-    const sparkTarget = Math.round(MAX_SPARK_PARTICLES * bands.treble)
+    const flowTarget = Math.round(this.maxFlowParticles * (0.15 + 0.85 * bands.amplitude))
+    const sparkTarget = Math.round(this.maxSparkParticles * bands.treble)
     this.resizePool(this.flowParticles, flowTarget, false)
     this.resizePool(this.sparkParticles, sparkTarget, true)
 

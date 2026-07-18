@@ -2,6 +2,7 @@ import { motion } from 'framer-motion'
 import { useEffect, useRef, useState } from 'react'
 import { AboutOverlay } from './AboutOverlay'
 import { Hud } from './Hud'
+import { getMaxDevicePixelRatio, getParticleBudgetScale } from '../engine/deviceTier'
 import { exportCanvasPng } from '../engine/exportImage'
 import { DEFAULT_PALETTE, PALETTES } from '../engine/palettes'
 import { RenderEngine } from '../engine/RenderEngine'
@@ -35,7 +36,9 @@ export function CanvasStage({ soundEngine }: CanvasStageProps) {
   const sensitivityRef = useRef(sensitivity)
   const frozenRef = useRef(isFrozen)
 
-  if (!renderEngineRef.current) renderEngineRef.current = new RenderEngine(DEFAULT_PALETTE.colors)
+  if (!renderEngineRef.current) {
+    renderEngineRef.current = new RenderEngine(DEFAULT_PALETTE.colors, getParticleBudgetScale())
+  }
 
   useEffect(() => {
     sensitivityRef.current = sensitivity
@@ -63,7 +66,7 @@ export function CanvasStage({ soundEngine }: CanvasStageProps) {
     let dpr = 1
 
     const resize = () => {
-      dpr = Math.min(window.devicePixelRatio || 1, 2)
+      dpr = Math.min(window.devicePixelRatio || 1, getMaxDevicePixelRatio())
       width = canvas.clientWidth
       height = canvas.clientHeight
       canvas.width = Math.round(width * dpr)

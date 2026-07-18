@@ -34,7 +34,16 @@ export class SoundEngine {
   async startMic(): Promise<void> {
     this.status = 'starting'
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      // Call-optimized processing (echo cancellation, noise suppression, auto
+      // gain) would flatten the dynamics of music or room ambience — turn it
+      // off so quiet and loud moments both come through to the visuals.
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      })
       this.stream = stream
       this.setupContext()
       await this.audioContext!.resume()

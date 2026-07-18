@@ -1,5 +1,6 @@
 {
-  "name": "hack-the-arts-2026",
+  "name": "resonance",
+  "description": "A browser-based generative art instrument that paints with sound.",
   "private": true,
   "version": "0.0.0",
   "type": "module",
