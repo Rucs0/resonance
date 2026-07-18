@@ -1,3 +1,4 @@
+import { createFlowNoise } from './noise'
 import type { AudioBands } from './types'
 
 interface Particle {
@@ -8,22 +9,42 @@ interface Particle {
   age: number
   maxAge: number
   size: number
+  /** Small per-particle hue offset so a single band-driven hue still reads as organic. */
+  hueJitter: number
 }
 
-const MAX_PARTICLES = 1800
-// Baseline drift speed so a silent room still idles gently instead of freezing.
-const IDLE_SPEED = 6
-const PARTICLE_COLOR = '190, 180, 255'
+const MAX_FLOW_PARTICLES = 1500
+const MAX_SPARK_PARTICLES = 400
+
+const FLOW_BASE_SPEED = 46
+const SPARK_BASE_SPEED = 78
+
+const BASE_HUE = 258 // placeholder violet — curated palettes replace this in the next step
+const HUE_SHIFT_RANGE = 50 // total degrees of swing driven by mid energy
+const HUE_JITTER = 14 // per-particle variance for texture
+
+const TWO_PI = Math.PI * 2
 
 /**
- * Amplitude-reactive particle pool. This is the pre-flow-field baseline:
- * particles random-walk and their spawn density / speed track amplitude.
- * The noise-driven flow field and frequency-band color mapping land next.
+ * Noise-driven flow-field particle system.
+ *
+ * - Bass shapes the field's spatial scale and turbulence.
+ * - Amplitude scales overall particle speed and the bulk "flow" spawn density.
+ * - Mid shifts particle hue.
+ * - Treble spawns a second tier of short-lived, brighter "spark" particles
+ *   for fine detail.
+ *
+ * Particles leave additive trails (translucent fill instead of a hard clear,
+ * plus `globalCompositeOperation: "lighter"`) so the piece accumulates a
+ * luminous visual memory of the sound instead of resetting every frame.
  */
 export class RenderEngine {
-  private particles: Particle[] = []
+  private flowParticles: Particle[] = []
+  private sparkParticles: Particle[] = []
   private width = 0
   private height = 0
+  private time = 0
+  private readonly noise3D = createFlowNoise()
 
   resize(width: number, height: number): void {
     this.width = width
@@ -32,66 +53,116 @@ export class RenderEngine {
 
   update(bands: AudioBands, dt: number): void {
     if (this.width === 0 || this.height === 0) return
+    this.time += dt
 
-    const targetCount = Math.round(MAX_PARTICLES * (0.15 + 0.85 * bands.amplitude))
-    while (this.particles.length < targetCount) {
-      this.particles.push(this.spawn())
+    const flowTarget = Math.round(MAX_FLOW_PARTICLES * (0.15 + 0.85 * bands.amplitude))
+    const sparkTarget = Math.round(MAX_SPARK_PARTICLES * bands.treble)
+    this.resizePool(this.flowParticles, flowTarget, false)
+    this.resizePool(this.sparkParticles, sparkTarget, true)
+
+    // Bass reshapes the field itself: louder low end -> tighter, more chaotic swirls.
+    const noiseScale = lerp(0.0012, 0.0035, bands.bass)
+    const turbulence = lerp(0.6, 2.4, bands.bass)
+    const speedScale = 1 + bands.amplitude * 5
+
+    this.advance(this.flowParticles, false, noiseScale, turbulence, speedScale, dt)
+    this.advance(this.sparkParticles, true, noiseScale, turbulence, speedScale, dt)
+  }
+
+  draw(ctx: CanvasRenderingContext2D, bands: AudioBands): void {
+    ctx.globalCompositeOperation = 'source-over'
+    ctx.fillStyle = 'rgba(5, 5, 10, 0.18)'
+    ctx.fillRect(0, 0, this.width, this.height)
+
+    ctx.globalCompositeOperation = 'lighter'
+
+    const hue = BASE_HUE + (bands.mid - 0.5) * HUE_SHIFT_RANGE
+    const flowGlow = 1 + bands.amplitude * 2.2
+    const flowAlphaBase = 0.25 + bands.amplitude * 0.4
+
+    for (const p of this.flowParticles) {
+      const lifeRatio = Math.max(0, 1 - p.age / p.maxAge)
+      ctx.fillStyle = `hsla(${hue + p.hueJitter}, 75%, 65%, ${lifeRatio * flowAlphaBase})`
+      ctx.beginPath()
+      ctx.arc(p.x, p.y, p.size * flowGlow, 0, TWO_PI)
+      ctx.fill()
     }
-    if (this.particles.length > targetCount) {
-      this.particles.length = targetCount
+
+    const sparkGlow = 1 + bands.treble * 1.8
+    const sparkAlphaBase = 0.4 + bands.treble * 0.5
+
+    for (const p of this.sparkParticles) {
+      const lifeRatio = Math.max(0, 1 - p.age / p.maxAge)
+      ctx.fillStyle = `hsla(${hue + p.hueJitter}, 85%, 85%, ${lifeRatio * sparkAlphaBase})`
+      ctx.beginPath()
+      ctx.arc(p.x, p.y, p.size * sparkGlow, 0, TWO_PI)
+      ctx.fill()
     }
 
-    const speedScale = 1 + bands.amplitude * 6
+    ctx.globalCompositeOperation = 'source-over'
+  }
 
-    for (const p of this.particles) {
+  private resizePool(pool: Particle[], target: number, isSpark: boolean): void {
+    while (pool.length < target) pool.push(this.spawn(isSpark))
+    if (pool.length > target) pool.length = target
+  }
+
+  private advance(
+    pool: Particle[],
+    isSpark: boolean,
+    noiseScale: number,
+    turbulence: number,
+    speedScale: number,
+    dt: number,
+  ): void {
+    const baseSpeed = isSpark ? SPARK_BASE_SPEED : FLOW_BASE_SPEED
+    // How quickly velocity catches up to the flow field's direction — sparks
+    // dart more responsively, flow particles carry smoother momentum.
+    const followRate = isSpark ? 6 : 3
+    const lerpFactor = 1 - Math.exp(-dt * followRate)
+
+    for (let i = 0; i < pool.length; i++) {
+      const p = pool[i]
       p.age += dt
-      p.x += p.vx * speedScale * dt
-      p.y += p.vy * speedScale * dt
 
-      p.vx += (Math.random() - 0.5) * 4 * dt
-      p.vy += (Math.random() - 0.5) * 4 * dt
+      if (p.age > p.maxAge) {
+        pool[i] = this.spawn(isSpark)
+        continue
+      }
+
+      const angle =
+        this.noise3D(p.x * noiseScale, p.y * noiseScale, this.time * 0.05) * TWO_PI * turbulence
+      const targetVx = Math.cos(angle) * baseSpeed * speedScale
+      const targetVy = Math.sin(angle) * baseSpeed * speedScale
+      p.vx += (targetVx - p.vx) * lerpFactor
+      p.vy += (targetVy - p.vy) * lerpFactor
+
+      p.x += p.vx * dt
+      p.y += p.vy * dt
 
       if (p.x < 0) p.x += this.width
       if (p.x > this.width) p.x -= this.width
       if (p.y < 0) p.y += this.height
       if (p.y > this.height) p.y -= this.height
     }
-
-    for (let i = 0; i < this.particles.length; i++) {
-      if (this.particles[i].age > this.particles[i].maxAge) {
-        this.particles[i] = this.spawn()
-      }
-    }
   }
 
-  draw(ctx: CanvasRenderingContext2D, bands: AudioBands): void {
-    // Translucent fill instead of a hard clear — trails accumulate into the
-    // piece's visual "memory" of the sound instead of resetting every frame.
-    ctx.fillStyle = 'rgba(5, 5, 10, 0.18)'
-    ctx.fillRect(0, 0, this.width, this.height)
-
-    const glowSize = 1 + bands.amplitude * 2.5
-
-    for (const p of this.particles) {
-      const lifeRatio = Math.max(0, 1 - p.age / p.maxAge)
-      const alpha = lifeRatio * (0.3 + bands.amplitude * 0.5)
-      ctx.beginPath()
-      ctx.fillStyle = `rgba(${PARTICLE_COLOR}, ${alpha})`
-      ctx.arc(p.x, p.y, p.size * glowSize, 0, Math.PI * 2)
-      ctx.fill()
-    }
-  }
-
-  private spawn(): Particle {
-    const angle = Math.random() * Math.PI * 2
+  private spawn(isSpark: boolean): Particle {
+    const angle = Math.random() * TWO_PI
+    const baseSpeed = isSpark ? SPARK_BASE_SPEED : FLOW_BASE_SPEED
     return {
       x: Math.random() * this.width,
       y: Math.random() * this.height,
-      vx: Math.cos(angle) * IDLE_SPEED,
-      vy: Math.sin(angle) * IDLE_SPEED,
+      vx: Math.cos(angle) * baseSpeed * 0.3,
+      vy: Math.sin(angle) * baseSpeed * 0.3,
       age: 0,
-      maxAge: 4 + Math.random() * 4,
-      size: 1.5 + Math.random() * 2,
+      maxAge: isSpark ? 0.6 + Math.random() * 0.8 : 4 + Math.random() * 4,
+      size: isSpark ? 0.8 + Math.random() * 1.2 : 1.5 + Math.random() * 2,
+      hueJitter: (Math.random() - 0.5) * HUE_JITTER,
     }
   }
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t
 }
