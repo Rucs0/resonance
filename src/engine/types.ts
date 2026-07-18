@@ -6,3 +6,14 @@ export interface AudioBands {
   /** Overall RMS amplitude — drives global motion energy and idle detection. */
   amplitude: number
 }
+
+/** Scales all bands by a user-controlled sensitivity factor, clamped back to 0–1. */
+export function applySensitivity(bands: AudioBands, sensitivity: number): AudioBands {
+  const clamp01 = (value: number) => Math.min(1, Math.max(0, value))
+  return {
+    bass: clamp01(bands.bass * sensitivity),
+    mid: clamp01(bands.mid * sensitivity),
+    treble: clamp01(bands.treble * sensitivity),
+    amplitude: clamp01(bands.amplitude * sensitivity),
+  }
+}

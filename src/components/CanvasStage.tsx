@@ -1,10 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
+import { AboutOverlay } from './AboutOverlay'
+import { Hud } from './Hud'
+import { exportCanvasPng } from '../engine/exportImage'
+import { DEFAULT_PALETTE, PALETTES } from '../engine/palettes'
 import { RenderEngine } from '../engine/RenderEngine'
 import { SoundEngine, type SoundEngineStatus } from '../engine/SoundEngine'
+import { applySensitivity } from '../engine/types'
+
+const HUD_HIDE_DELAY_MS = 3000
 
 /**
- * Full-screen canvas driving the RenderEngine off live SoundEngine data.
- * The mic-enable button here is a temporary stand-in for the dedicated
+ * Full-screen canvas driving the RenderEngine off live SoundEngine data,
+ * plus the HUD (palette, sensitivity, freeze, export, about) that controls
+ * it. The mic-enable button here is a temporary stand-in for the dedicated
  * permission-flow screen landing in a later step.
  */
 export function CanvasStage() {
@@ -13,8 +21,32 @@ export function CanvasStage() {
   const renderEngineRef = useRef<RenderEngine | null>(null)
   const [micStatus, setMicStatus] = useState<SoundEngineStatus>('idle')
 
+  const [activePaletteName, setActivePaletteName] = useState(DEFAULT_PALETTE.name)
+  const [sensitivity, setSensitivity] = useState(1)
+  const [isFrozen, setIsFrozen] = useState(false)
+  const [aboutOpen, setAboutOpen] = useState(false)
+  const [hudVisible, setHudVisible] = useState(true)
+
+  // The render loop reads these via refs so the mount-only RAF effect always
+  // sees the latest value without needing to be re-created on every change.
+  const sensitivityRef = useRef(sensitivity)
+  const frozenRef = useRef(isFrozen)
+
   if (!soundEngineRef.current) soundEngineRef.current = new SoundEngine()
-  if (!renderEngineRef.current) renderEngineRef.current = new RenderEngine()
+  if (!renderEngineRef.current) renderEngineRef.current = new RenderEngine(DEFAULT_PALETTE.colors)
+
+  useEffect(() => {
+    sensitivityRef.current = sensitivity
+  }, [sensitivity])
+
+  useEffect(() => {
+    frozenRef.current = isFrozen
+  }, [isFrozen])
+
+  useEffect(() => {
+    const palette = PALETTES.find((p) => p.name === activePaletteName) ?? DEFAULT_PALETTE
+    renderEngineRef.current?.setPalette(palette.colors)
+  }, [activePaletteName])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -51,9 +83,11 @@ export function CanvasStage() {
       const dt = Math.min(0.05, (now - lastTime) / 1000)
       lastTime = now
 
-      const bands = soundEngine.getBands()
-      renderEngine.update(bands, dt)
-      renderEngine.draw(ctx, bands)
+      if (!frozenRef.current) {
+        const bands = applySensitivity(soundEngine.getBands(), sensitivityRef.current)
+        renderEngine.update(bands, dt)
+        renderEngine.draw(ctx, bands)
+      }
 
       frameId = requestAnimationFrame(frame)
     }
@@ -73,6 +107,30 @@ export function CanvasStage() {
     }
   }, [])
 
+  useEffect(() => {
+    let hideTimeout: number | undefined
+
+    const showHud = () => {
+      setHudVisible(true)
+      window.clearTimeout(hideTimeout)
+      hideTimeout = window.setTimeout(() => setHudVisible(false), HUD_HIDE_DELAY_MS)
+    }
+
+    showHud()
+    window.addEventListener('mousemove', showHud)
+    window.addEventListener('touchstart', showHud)
+    window.addEventListener('keydown', showHud)
+    window.addEventListener('click', showHud)
+
+    return () => {
+      window.clearTimeout(hideTimeout)
+      window.removeEventListener('mousemove', showHud)
+      window.removeEventListener('touchstart', showHud)
+      window.removeEventListener('keydown', showHud)
+      window.removeEventListener('click', showHud)
+    }
+  }, [])
+
   const enableMic = async () => {
     setMicStatus('starting')
     try {
@@ -80,6 +138,12 @@ export function CanvasStage() {
       setMicStatus('running')
     } catch {
       setMicStatus('error')
+    }
+  }
+
+  const handleExport = () => {
+    if (canvasRef.current) {
+      exportCanvasPng(canvasRef.current, `resonance-${Date.now()}.png`)
     }
   }
 
@@ -106,6 +170,21 @@ export function CanvasStage() {
           </div>
         </div>
       )}
+
+      <Hud
+        visible={hudVisible}
+        palettes={PALETTES}
+        activePaletteName={activePaletteName}
+        onSelectPalette={setActivePaletteName}
+        sensitivity={sensitivity}
+        onSensitivityChange={setSensitivity}
+        isFrozen={isFrozen}
+        onToggleFreeze={() => setIsFrozen((f) => !f)}
+        onExport={handleExport}
+        onOpenAbout={() => setAboutOpen(true)}
+      />
+
+      <AboutOverlay open={aboutOpen} onClose={() => setAboutOpen(false)} />
     </div>
   )
 }

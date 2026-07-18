@@ -1,0 +1,107 @@
+import { motion } from 'framer-motion'
+import type { Palette } from '../engine/palettes'
+
+interface HudProps {
+  visible: boolean
+  palettes: Palette[]
+  activePaletteName: string
+  onSelectPalette: (name: string) => void
+  sensitivity: number
+  onSensitivityChange: (value: number) => void
+  isFrozen: boolean
+  onToggleFreeze: () => void
+  onExport: () => void
+  onOpenAbout: () => void
+}
+
+/** Auto-hiding control bar: palette, sensitivity, freeze, export, and about. */
+export function Hud({
+  visible,
+  palettes,
+  activePaletteName,
+  onSelectPalette,
+  sensitivity,
+  onSensitivityChange,
+  isFrozen,
+  onToggleFreeze,
+  onExport,
+  onOpenAbout,
+}: HudProps) {
+  return (
+    <motion.div
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center pb-6"
+      initial={false}
+      animate={{ opacity: visible ? 1 : 0, y: visible ? 0 : 16 }}
+      transition={{ duration: 0.4, ease: 'easeOut' }}
+    >
+      <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-5 rounded-full border border-white/10 bg-black/40 px-6 py-3 backdrop-blur-md">
+        <div className="flex items-center gap-2">
+          {palettes.map((palette) => {
+            const mid = palette.colors[Math.floor(palette.colors.length / 2)]
+            const last = palette.colors[palette.colors.length - 1]
+            return (
+              <button
+                key={palette.name}
+                type="button"
+                onClick={() => onSelectPalette(palette.name)}
+                title={palette.name}
+                aria-label={`Palette: ${palette.name}`}
+                aria-pressed={palette.name === activePaletteName}
+                className={`h-6 w-6 rounded-full border transition ${
+                  palette.name === activePaletteName
+                    ? 'scale-110 border-white/90'
+                    : 'border-white/20 hover:border-white/50'
+                }`}
+                style={{
+                  background: `linear-gradient(135deg, ${palette.colors[0]}, ${mid}, ${last})`,
+                }}
+              />
+            )
+          })}
+        </div>
+
+        <div className="h-5 w-px bg-white/10" />
+
+        <label className="flex items-center gap-2 text-xs tracking-wide text-white/60">
+          <span className="font-sans">Sensitivity</span>
+          <input
+            type="range"
+            min={0.5}
+            max={2}
+            step={0.05}
+            value={sensitivity}
+            onChange={(e) => onSensitivityChange(Number(e.target.value))}
+            className="h-1 w-24 cursor-pointer accent-white/80"
+          />
+        </label>
+
+        <div className="h-5 w-px bg-white/10" />
+
+        <button
+          type="button"
+          onClick={onToggleFreeze}
+          className="font-sans text-xs tracking-wide text-white/70 transition hover:text-white"
+        >
+          {isFrozen ? 'Resume' : 'Freeze'}
+        </button>
+
+        <button
+          type="button"
+          onClick={onExport}
+          className="font-sans text-xs tracking-wide text-white/70 transition hover:text-white"
+        >
+          Export PNG
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenAbout}
+          aria-label="About Resonance"
+          className="flex h-6 w-6 items-center justify-center rounded-full border border-white/20 font-sans text-xs text-white/70 transition hover:border-white/50 hover:text-white"
+        >
+          ?
+        </button>
+      </div>
+    </motion.div>
+  )
+}

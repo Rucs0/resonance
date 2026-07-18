@@ -1,3 +1,4 @@
+import { hexToHsl } from './color'
 import { createFlowNoise } from './noise'
 import type { AudioBands } from './types'
 
@@ -9,8 +10,9 @@ interface Particle {
   age: number
   maxAge: number
   size: number
-  /** Small per-particle hue offset so a single band-driven hue still reads as organic. */
-  hueJitter: number
+  hue: number
+  sat: number
+  light: number
 }
 
 const MAX_FLOW_PARTICLES = 1500
@@ -19,9 +21,9 @@ const MAX_SPARK_PARTICLES = 400
 const FLOW_BASE_SPEED = 46
 const SPARK_BASE_SPEED = 78
 
-const BASE_HUE = 258 // placeholder violet — curated palettes replace this in the next step
-const HUE_SHIFT_RANGE = 50 // total degrees of swing driven by mid energy
-const HUE_JITTER = 14 // per-particle variance for texture
+const HUE_SHIFT_RANGE = 20 // total degrees of "breathing" swing driven by mid energy
+const HUE_JITTER = 8 // per-particle variance so a shared palette color still reads as organic
+const SPARK_LIGHT_BOOST = 18 // sparks read as brighter highlights, not just smaller dots
 
 const TWO_PI = Math.PI * 2
 
@@ -33,6 +35,8 @@ const TWO_PI = Math.PI * 2
  * - Mid shifts particle hue.
  * - Treble spawns a second tier of short-lived, brighter "spark" particles
  *   for fine detail.
+ * - Particle colors are sampled from a curated palette (set via setPalette),
+ *   not the full hue spectrum.
  *
  * Particles leave additive trails (translucent fill instead of a hard clear,
  * plus `globalCompositeOperation: "lighter"`) so the piece accumulates a
@@ -45,6 +49,17 @@ export class RenderEngine {
   private height = 0
   private time = 0
   private readonly noise3D = createFlowNoise()
+  private paletteHsl: { h: number; s: number; l: number }[]
+
+  constructor(initialPalette: string[]) {
+    this.paletteHsl = initialPalette.map(hexToHsl)
+  }
+
+  /** Swaps the active palette. Existing particles keep their color until they
+   * age out naturally, so the piece transitions into the new palette gradually. */
+  setPalette(colors: string[]): void {
+    this.paletteHsl = colors.map(hexToHsl)
+  }
 
   resize(width: number, height: number): void {
     this.width = width
@@ -76,13 +91,13 @@ export class RenderEngine {
 
     ctx.globalCompositeOperation = 'lighter'
 
-    const hue = BASE_HUE + (bands.mid - 0.5) * HUE_SHIFT_RANGE
+    const midShift = (bands.mid - 0.5) * HUE_SHIFT_RANGE
     const flowGlow = 1 + bands.amplitude * 2.2
     const flowAlphaBase = 0.25 + bands.amplitude * 0.4
 
     for (const p of this.flowParticles) {
       const lifeRatio = Math.max(0, 1 - p.age / p.maxAge)
-      ctx.fillStyle = `hsla(${hue + p.hueJitter}, 75%, 65%, ${lifeRatio * flowAlphaBase})`
+      ctx.fillStyle = `hsla(${p.hue + midShift}, ${p.sat}%, ${p.light}%, ${lifeRatio * flowAlphaBase})`
       ctx.beginPath()
       ctx.arc(p.x, p.y, p.size * flowGlow, 0, TWO_PI)
       ctx.fill()
@@ -93,7 +108,8 @@ export class RenderEngine {
 
     for (const p of this.sparkParticles) {
       const lifeRatio = Math.max(0, 1 - p.age / p.maxAge)
-      ctx.fillStyle = `hsla(${hue + p.hueJitter}, 85%, 85%, ${lifeRatio * sparkAlphaBase})`
+      const light = Math.min(95, p.light + SPARK_LIGHT_BOOST)
+      ctx.fillStyle = `hsla(${p.hue + midShift}, ${p.sat}%, ${light}%, ${lifeRatio * sparkAlphaBase})`
       ctx.beginPath()
       ctx.arc(p.x, p.y, p.size * sparkGlow, 0, TWO_PI)
       ctx.fill()
@@ -150,6 +166,7 @@ export class RenderEngine {
   private spawn(isSpark: boolean): Particle {
     const angle = Math.random() * TWO_PI
     const baseSpeed = isSpark ? SPARK_BASE_SPEED : FLOW_BASE_SPEED
+    const color = this.samplePaletteColor()
     return {
       x: Math.random() * this.width,
       y: Math.random() * this.height,
@@ -158,11 +175,22 @@ export class RenderEngine {
       age: 0,
       maxAge: isSpark ? 0.6 + Math.random() * 0.8 : 4 + Math.random() * 4,
       size: isSpark ? 0.8 + Math.random() * 1.2 : 1.5 + Math.random() * 2,
-      hueJitter: (Math.random() - 0.5) * HUE_JITTER,
+      hue: color.h + (Math.random() - 0.5) * HUE_JITTER,
+      sat: clamp(color.s + (Math.random() - 0.5) * 10, 20, 100),
+      light: clamp(color.l + (Math.random() - 0.5) * 12, 15, 90),
     }
+  }
+
+  private samplePaletteColor(): { h: number; s: number; l: number } {
+    const palette = this.paletteHsl
+    return palette[Math.floor(Math.random() * palette.length)]
   }
 }
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
 }
