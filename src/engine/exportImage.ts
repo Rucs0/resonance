@@ -1,3 +1,5 @@
+import { downloadBlob } from './download'
+
 const EXPORT_MIN_SCALE = 2
 const EXPORT_MAX_SCALE = 3
 const EXPORT_MAX_LONG_EDGE = 4000
@@ -39,12 +41,6 @@ export function exportCanvasPng(canvas: HTMLCanvasElement, filename = 'resonance
   )
 
   exportCanvas.toBlob((blob) => {
-    if (!blob) return
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = filename
-    link.click()
-    URL.revokeObjectURL(url)
+    if (blob) downloadBlob(blob, filename)
   }, 'image/png')
 }

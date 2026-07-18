@@ -15,6 +15,12 @@ interface Particle {
   light: number
 }
 
+interface PulseRing {
+  x: number
+  y: number
+  age: number
+}
+
 const MAX_FLOW_PARTICLES = 1500
 const MAX_SPARK_PARTICLES = 400
 
@@ -24,6 +30,10 @@ const SPARK_BASE_SPEED = 78
 const HUE_SHIFT_RANGE = 20 // total degrees of "breathing" swing driven by mid energy
 const HUE_JITTER = 8 // per-particle variance so a shared palette color still reads as organic
 const SPARK_LIGHT_BOOST = 18 // sparks read as brighter highlights, not just smaller dots
+
+const PULSE_RING_MAX_AGE = 1.1 // seconds
+const PULSE_RING_EXPANSION_SPEED = 420 // px/sec radius growth
+const BEAT_BURST_PARTICLE_COUNT = 32
 
 const TWO_PI = Math.PI * 2
 
@@ -35,6 +45,9 @@ const TWO_PI = Math.PI * 2
  * - Mid shifts particle hue.
  * - Treble spawns a second tier of short-lived, brighter "spark" particles
  *   for fine detail.
+ * - A detected beat (spectral-flux onset, see SoundEngine) spawns an
+ *   expanding pulse ring plus a burst of extra spark particles, and briefly
+ *   boosts overall glow.
  * - Particle colors are sampled from a curated palette (set via setPalette),
  *   not the full hue spectrum.
  *
@@ -45,6 +58,7 @@ const TWO_PI = Math.PI * 2
 export class RenderEngine {
   private flowParticles: Particle[] = []
   private sparkParticles: Particle[] = []
+  private pulseRings: PulseRing[] = []
   private width = 0
   private height = 0
   private time = 0
@@ -52,10 +66,13 @@ export class RenderEngine {
   private paletteHsl: { h: number; s: number; l: number }[]
   private readonly maxFlowParticles: number
   private readonly maxSparkParticles: number
+  private readonly particleBudgetScale: number
+  private previousBeatPulse = 0
 
   /** @param particleBudgetScale Scales pool sizes down for weaker devices (see deviceTier.ts). */
   constructor(initialPalette: string[], particleBudgetScale = 1) {
     this.paletteHsl = initialPalette.map(hexToHsl)
+    this.particleBudgetScale = particleBudgetScale
     this.maxFlowParticles = Math.round(MAX_FLOW_PARTICLES * particleBudgetScale)
     this.maxSparkParticles = Math.round(MAX_SPARK_PARTICLES * particleBudgetScale)
   }
@@ -87,6 +104,17 @@ export class RenderEngine {
 
     this.advance(this.flowParticles, false, noiseScale, turbulence, speedScale, dt)
     this.advance(this.sparkParticles, true, noiseScale, turbulence, speedScale, dt)
+
+    // beatPulse only ever increases at the exact instant of a fresh detection
+    // (it's strictly decaying otherwise), so this is a robust rising-edge
+    // trigger with no magic threshold to tune.
+    if (bands.beatPulse > this.previousBeatPulse) {
+      this.triggerBeat()
+    }
+    this.previousBeatPulse = bands.beatPulse
+
+    for (const ring of this.pulseRings) ring.age += dt
+    this.pulseRings = this.pulseRings.filter((ring) => ring.age < PULSE_RING_MAX_AGE)
   }
 
   draw(ctx: CanvasRenderingContext2D, bands: AudioBands): void {
@@ -97,7 +125,8 @@ export class RenderEngine {
     ctx.globalCompositeOperation = 'lighter'
 
     const midShift = (bands.mid - 0.5) * HUE_SHIFT_RANGE
-    const flowGlow = 1 + bands.amplitude * 2.2
+    const beatBoost = 1 + bands.beatPulse * 0.4
+    const flowGlow = (1 + bands.amplitude * 2.2) * beatBoost
     const flowAlphaBase = 0.25 + bands.amplitude * 0.4
 
     for (const p of this.flowParticles) {
@@ -108,7 +137,7 @@ export class RenderEngine {
       ctx.fill()
     }
 
-    const sparkGlow = 1 + bands.treble * 1.8
+    const sparkGlow = (1 + bands.treble * 1.8) * beatBoost
     const sparkAlphaBase = 0.4 + bands.treble * 0.5
 
     for (const p of this.sparkParticles) {
@@ -120,7 +149,27 @@ export class RenderEngine {
       ctx.fill()
     }
 
+    const ringHue = (this.paletteHsl[0]?.h ?? 0) + midShift
+    for (const ring of this.pulseRings) {
+      const lifeRatio = 1 - ring.age / PULSE_RING_MAX_AGE
+      const radius = ring.age * PULSE_RING_EXPANSION_SPEED
+      ctx.strokeStyle = `hsla(${ringHue}, 80%, 75%, ${lifeRatio * 0.5})`
+      ctx.lineWidth = 2 + lifeRatio * 3
+      ctx.beginPath()
+      ctx.arc(ring.x, ring.y, radius, 0, TWO_PI)
+      ctx.stroke()
+    }
+
     ctx.globalCompositeOperation = 'source-over'
+  }
+
+  private triggerBeat(): void {
+    this.pulseRings.push({ x: this.width / 2, y: this.height / 2, age: 0 })
+
+    const burstCount = Math.round(BEAT_BURST_PARTICLE_COUNT * this.particleBudgetScale)
+    for (let i = 0; i < burstCount; i++) {
+      this.sparkParticles.push(this.spawn(true))
+    }
   }
 
   private resizePool(pool: Particle[], target: number, isSpark: boolean): void {

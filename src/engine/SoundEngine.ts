@@ -7,6 +7,12 @@ const FFT_SIZE = 2048
 const BASS_MAX_HZ = 250
 const MID_MAX_HZ = 4000
 
+// Spectral-flux onset (beat) detection tuning.
+const FLUX_HISTORY_SIZE = 40
+const BEAT_THRESHOLD_MULTIPLIER = 1.5
+const BEAT_REFRACTORY_MS = 120
+const BEAT_DECAY_TAU_MS = 250
+
 export type SoundEngineStatus = 'idle' | 'starting' | 'running' | 'error'
 export type SoundSource = 'mic' | 'file' | 'demo'
 
@@ -28,8 +34,16 @@ export class SoundEngine {
   private audioEl: HTMLAudioElement | null = null
   private audioObjectUrl: string | null = null
   private demoStop: (() => void) | null = null
+  private streamDestination: MediaStreamAudioDestinationNode | null = null
   private freqData: Uint8Array<ArrayBuffer> = new Uint8Array(0)
   private timeData: Uint8Array<ArrayBuffer> = new Uint8Array(0)
+
+  // Beat/onset detection state.
+  private previousSpectrum: Uint8Array<ArrayBuffer> | null = null
+  private fluxHistory: number[] = []
+  private beatPulseValue = 0
+  private lastFrameTime = 0
+  private lastBeatTime = 0
 
   async startMic(): Promise<void> {
     this.status = 'starting'
@@ -114,12 +128,19 @@ export class SoundEngine {
     this.analyser = analyser
     this.freqData = new Uint8Array(analyser.frequencyBinCount)
     this.timeData = new Uint8Array(analyser.frequencyBinCount)
+
+    // Tap the analyser into a MediaStream so video export can record audio
+    // alongside the canvas — covers mic/file/demo uniformly since all three
+    // already route through the analyser.
+    const streamDestination = audioContext.createMediaStreamDestination()
+    analyser.connect(streamDestination)
+    this.streamDestination = streamDestination
   }
 
   /** Reads the current frame and returns normalized band energies. */
   getBands(): AudioBands {
     if (!this.analyser || !this.audioContext || this.status !== 'running') {
-      return { bass: 0, mid: 0, treble: 0, amplitude: 0 }
+      return { bass: 0, mid: 0, treble: 0, amplitude: 0, beatPulse: 0 }
     }
 
     this.analyser.getByteFrequencyData(this.freqData)
@@ -147,7 +168,54 @@ export class SoundEngine {
       mid,
       treble,
       amplitude: Math.min(1, rms * 1.6),
+      beatPulse: this.detectBeat(),
     }
+  }
+
+  /**
+   * Spectral-flux onset detection: sums positive-only bin-to-bin increases
+   * in the magnitude spectrum (a sudden broadband rise reads as a "hit" —
+   * a kick, a clap, a sung syllable starting) and compares it against an
+   * adaptive threshold from recent history. Returns a 0–1 pulse that jumps
+   * to 1 on a detected beat and exponentially decays otherwise, using real
+   * elapsed time so it's independent of render framerate.
+   */
+  private detectBeat(): number {
+    const now = performance.now()
+    const dtMs = this.lastFrameTime ? now - this.lastFrameTime : 16
+    this.lastFrameTime = now
+
+    let flux = 0
+    if (this.previousSpectrum) {
+      for (let i = 0; i < this.freqData.length; i++) {
+        const diff = this.freqData[i] - this.previousSpectrum[i]
+        if (diff > 0) flux += diff
+      }
+    } else {
+      this.previousSpectrum = new Uint8Array(this.freqData.length)
+    }
+    this.previousSpectrum.set(this.freqData)
+
+    this.fluxHistory.push(flux)
+    if (this.fluxHistory.length > FLUX_HISTORY_SIZE) this.fluxHistory.shift()
+
+    const meanFlux = this.fluxHistory.reduce((sum, value) => sum + value, 0) / this.fluxHistory.length
+    const threshold = meanFlux * BEAT_THRESHOLD_MULTIPLIER + 2
+
+    const sinceLastBeat = now - this.lastBeatTime
+    if (flux > threshold && sinceLastBeat > BEAT_REFRACTORY_MS) {
+      this.lastBeatTime = now
+      this.beatPulseValue = 1
+    } else {
+      this.beatPulseValue *= Math.exp(-dtMs / BEAT_DECAY_TAU_MS)
+    }
+
+    return this.beatPulseValue
+  }
+
+  /** A MediaStream carrying the current audio, for recording alongside canvas video. */
+  getAudioStream(): MediaStream | null {
+    return this.streamDestination?.stream ?? null
   }
 
   stop(): void {
@@ -156,6 +224,9 @@ export class SoundEngine {
 
     this.demoStop?.()
     this.demoStop = null
+
+    this.streamDestination?.disconnect()
+    this.streamDestination = null
 
     if (this.audioEl) {
       this.audioEl.pause()
@@ -180,6 +251,12 @@ export class SoundEngine {
     this.sourceNode = null
     this.source = null
     this.status = 'idle'
+
+    this.previousSpectrum = null
+    this.fluxHistory = []
+    this.beatPulseValue = 0
+    this.lastFrameTime = 0
+    this.lastBeatTime = 0
   }
 }
 

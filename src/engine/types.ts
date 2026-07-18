@@ -5,6 +5,8 @@ export interface AudioBands {
   treble: number
   /** Overall RMS amplitude — drives global motion energy and idle detection. */
   amplitude: number
+  /** 0 normally, jumps to 1 the instant a beat/onset is detected, then decays. */
+  beatPulse: number
 }
 
 /** Scales all bands by a user-controlled sensitivity factor, clamped back to 0–1. */
@@ -15,5 +17,6 @@ export function applySensitivity(bands: AudioBands, sensitivity: number): AudioB
     mid: clamp01(bands.mid * sensitivity),
     treble: clamp01(bands.treble * sensitivity),
     amplitude: clamp01(bands.amplitude * sensitivity),
+    beatPulse: clamp01(bands.beatPulse * sensitivity),
   }
 }

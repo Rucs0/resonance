@@ -3,13 +3,16 @@ import { useEffect, useRef, useState } from 'react'
 import { AboutOverlay } from './AboutOverlay'
 import { Hud } from './Hud'
 import { getMaxDevicePixelRatio, getParticleBudgetScale } from '../engine/deviceTier'
+import { downloadBlob } from '../engine/download'
 import { exportCanvasPng } from '../engine/exportImage'
+import { isVideoRecordingSupported, startCanvasRecording, type RecordingHandle } from '../engine/exportVideo'
 import { DEFAULT_PALETTE, PALETTES } from '../engine/palettes'
 import { RenderEngine } from '../engine/RenderEngine'
 import type { SoundEngine } from '../engine/SoundEngine'
 import { applySensitivity } from '../engine/types'
 
 const HUD_HIDE_DELAY_MS = 3000
+const videoRecordingSupported = isVideoRecordingSupported()
 
 interface CanvasStageProps {
   soundEngine: SoundEngine
@@ -17,19 +20,23 @@ interface CanvasStageProps {
 
 /**
  * Full-screen canvas driving the RenderEngine off live SoundEngine data,
- * plus the HUD (palette, sensitivity, freeze, export, about) that controls
- * it. By the time this mounts, an audio source is already running — mic
- * permission / upload / demo selection happens upstream in PermissionStep.
+ * plus the HUD (palette, sensitivity, freeze, export, record, about) that
+ * controls it. By the time this mounts, an audio source is already running
+ * — mic permission / upload / demo selection happens upstream in
+ * PermissionStep.
  */
 export function CanvasStage({ soundEngine }: CanvasStageProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const renderEngineRef = useRef<RenderEngine | null>(null)
+  const recordingHandleRef = useRef<RecordingHandle | null>(null)
 
   const [activePaletteName, setActivePaletteName] = useState(DEFAULT_PALETTE.name)
   const [sensitivity, setSensitivity] = useState(1)
   const [isFrozen, setIsFrozen] = useState(false)
   const [aboutOpen, setAboutOpen] = useState(false)
   const [hudVisible, setHudVisible] = useState(true)
+  const [isRecording, setIsRecording] = useState(false)
+  const [recordingSeconds, setRecordingSeconds] = useState(0)
 
   // The render loop reads these via refs so the mount-only RAF effect always
   // sees the latest value without needing to be re-created on every change.
@@ -128,9 +135,44 @@ export function CanvasStage({ soundEngine }: CanvasStageProps) {
     }
   }, [])
 
+  useEffect(() => {
+    if (!isRecording) return
+    const interval = window.setInterval(() => setRecordingSeconds((s) => s + 1), 1000)
+    return () => window.clearInterval(interval)
+  }, [isRecording])
+
+  useEffect(() => {
+    return () => {
+      recordingHandleRef.current?.stop()
+    }
+  }, [])
+
   const handleExport = () => {
     if (canvasRef.current) {
       exportCanvasPng(canvasRef.current, `resonance-${Date.now()}.png`)
+    }
+  }
+
+  const handleStartRecording = () => {
+    if (!canvasRef.current) return
+    const handle = startCanvasRecording(canvasRef.current, soundEngine.getAudioStream(), (blob, extension) => {
+      downloadBlob(blob, `resonance-${Date.now()}.${extension}`)
+      recordingHandleRef.current = null
+      setIsRecording(false)
+      setRecordingSeconds(0)
+    })
+    if (handle) {
+      recordingHandleRef.current = handle
+      setIsRecording(true)
+      setRecordingSeconds(0)
+    }
+  }
+
+  const handleToggleRecording = () => {
+    if (isRecording) {
+      recordingHandleRef.current?.stop()
+    } else {
+      handleStartRecording()
     }
   }
 
@@ -155,6 +197,10 @@ export function CanvasStage({ soundEngine }: CanvasStageProps) {
         onToggleFreeze={() => setIsFrozen((f) => !f)}
         onExport={handleExport}
         onOpenAbout={() => setAboutOpen(true)}
+        videoRecordingSupported={videoRecordingSupported}
+        isRecording={isRecording}
+        recordingSeconds={recordingSeconds}
+        onToggleRecording={handleToggleRecording}
       />
 
       <AboutOverlay open={aboutOpen} onClose={() => setAboutOpen(false)} />

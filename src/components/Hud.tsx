@@ -12,9 +12,19 @@ interface HudProps {
   onToggleFreeze: () => void
   onExport: () => void
   onOpenAbout: () => void
+  videoRecordingSupported: boolean
+  isRecording: boolean
+  recordingSeconds: number
+  onToggleRecording: () => void
 }
 
-/** Auto-hiding control bar: palette, sensitivity, freeze, export, and about. */
+function formatSeconds(totalSeconds: number): string {
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return `${minutes}:${seconds.toString().padStart(2, '0')}`
+}
+
+/** Auto-hiding control bar: palette, sensitivity, freeze, export, record, and about. */
 export function Hud({
   visible,
   palettes,
@@ -26,6 +36,10 @@ export function Hud({
   onToggleFreeze,
   onExport,
   onOpenAbout,
+  videoRecordingSupported,
+  isRecording,
+  recordingSeconds,
+  onToggleRecording,
 }: HudProps) {
   return (
     <motion.div
@@ -80,7 +94,9 @@ export function Hud({
         <button
           type="button"
           onClick={onToggleFreeze}
-          className="font-sans text-xs tracking-wide text-white/70 transition hover:text-white"
+          disabled={isRecording}
+          title={isRecording ? 'Stop recording to freeze' : undefined}
+          className="font-sans text-xs tracking-wide text-white/70 transition hover:text-white disabled:opacity-40"
         >
           {isFrozen ? 'Resume' : 'Freeze'}
         </button>
@@ -92,6 +108,21 @@ export function Hud({
         >
           Export PNG
         </button>
+
+        {videoRecordingSupported && (
+          <button
+            type="button"
+            onClick={onToggleRecording}
+            disabled={isFrozen}
+            title={isFrozen ? 'Unfreeze to record' : undefined}
+            className="flex items-center gap-2 font-sans text-xs tracking-wide text-white/70 transition hover:text-white disabled:opacity-40"
+          >
+            {isRecording && (
+              <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
+            )}
+            {isRecording ? `Stop • ${formatSeconds(recordingSeconds)}` : 'Record'}
+          </button>
+        )}
 
         <button
           type="button"
