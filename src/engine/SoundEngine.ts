@@ -1,3 +1,4 @@
+import { createDemoSource } from './demoSynth'
 import type { AudioBands } from './types'
 
 const FFT_SIZE = 2048
@@ -7,19 +8,26 @@ const BASS_MAX_HZ = 250
 const MID_MAX_HZ = 4000
 
 export type SoundEngineStatus = 'idle' | 'starting' | 'running' | 'error'
+export type SoundSource = 'mic' | 'file' | 'demo'
 
 /**
  * Wraps a Web Audio AudioContext + AnalyserNode and exposes per-frame
- * frequency-band energies. Supports a live microphone source; file playback
- * is added alongside the upload fallback UI.
+ * frequency-band energies. Three input sources are supported: a live
+ * microphone, an uploaded audio file, and a procedurally generated demo
+ * track — the latter two are audible through the speakers, the mic is not
+ * (to avoid feedback), and only one source is ever connected at a time.
  */
 export class SoundEngine {
   status: SoundEngineStatus = 'idle'
+  source: SoundSource | null = null
 
   private audioContext: AudioContext | null = null
   private analyser: AnalyserNode | null = null
   private sourceNode: AudioNode | null = null
   private stream: MediaStream | null = null
+  private audioEl: HTMLAudioElement | null = null
+  private audioObjectUrl: string | null = null
+  private demoStop: (() => void) | null = null
   private freqData: Uint8Array<ArrayBuffer> = new Uint8Array(0)
   private timeData: Uint8Array<ArrayBuffer> = new Uint8Array(0)
 
@@ -29,8 +37,57 @@ export class SoundEngine {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       this.stream = stream
       this.setupContext()
-      this.sourceNode = this.audioContext!.createMediaStreamSource(stream)
-      this.sourceNode.connect(this.analyser!)
+      await this.audioContext!.resume()
+      const node = this.audioContext!.createMediaStreamSource(stream)
+      node.connect(this.analyser!)
+      this.sourceNode = node
+      this.source = 'mic'
+      this.status = 'running'
+    } catch (err) {
+      this.status = 'error'
+      throw err
+    }
+  }
+
+  async startFile(file: File): Promise<void> {
+    this.status = 'starting'
+    try {
+      this.setupContext()
+      await this.audioContext!.resume()
+
+      const objectUrl = URL.createObjectURL(file)
+      const audioEl = new Audio(objectUrl)
+      audioEl.loop = true
+
+      const node = this.audioContext!.createMediaElementSource(audioEl)
+      node.connect(this.analyser!)
+      this.analyser!.connect(this.audioContext!.destination)
+      await audioEl.play()
+
+      this.audioObjectUrl = objectUrl
+      this.audioEl = audioEl
+      this.sourceNode = node
+      this.source = 'file'
+      this.status = 'running'
+    } catch (err) {
+      this.status = 'error'
+      throw err
+    }
+  }
+
+  async startDemo(): Promise<void> {
+    this.status = 'starting'
+    try {
+      this.setupContext()
+      await this.audioContext!.resume()
+
+      const { output, stop } = createDemoSource(this.audioContext!)
+      output.connect(this.analyser!)
+      this.analyser!.connect(this.audioContext!.destination)
+
+      this.demoStop = stop
+      this.sourceNode = output
+      this.source = 'demo'
       this.status = 'running'
     } catch (err) {
       this.status = 'error'
@@ -87,16 +144,32 @@ export class SoundEngine {
   stop(): void {
     this.sourceNode?.disconnect()
     this.analyser?.disconnect()
+
+    this.demoStop?.()
+    this.demoStop = null
+
+    if (this.audioEl) {
+      this.audioEl.pause()
+      this.audioEl.src = ''
+      this.audioEl = null
+    }
+    if (this.audioObjectUrl) {
+      URL.revokeObjectURL(this.audioObjectUrl)
+      this.audioObjectUrl = null
+    }
+
     for (const track of this.stream?.getTracks() ?? []) {
       track.stop()
     }
+    this.stream = null
+
     if (this.audioContext && this.audioContext.state !== 'closed') {
       void this.audioContext.close()
     }
     this.audioContext = null
     this.analyser = null
     this.sourceNode = null
-    this.stream = null
+    this.source = null
     this.status = 'idle'
   }
 }

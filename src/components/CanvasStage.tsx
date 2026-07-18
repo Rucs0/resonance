@@ -1,25 +1,28 @@
+import { motion } from 'framer-motion'
 import { useEffect, useRef, useState } from 'react'
 import { AboutOverlay } from './AboutOverlay'
 import { Hud } from './Hud'
 import { exportCanvasPng } from '../engine/exportImage'
 import { DEFAULT_PALETTE, PALETTES } from '../engine/palettes'
 import { RenderEngine } from '../engine/RenderEngine'
-import { SoundEngine, type SoundEngineStatus } from '../engine/SoundEngine'
+import type { SoundEngine } from '../engine/SoundEngine'
 import { applySensitivity } from '../engine/types'
 
 const HUD_HIDE_DELAY_MS = 3000
 
+interface CanvasStageProps {
+  soundEngine: SoundEngine
+}
+
 /**
  * Full-screen canvas driving the RenderEngine off live SoundEngine data,
  * plus the HUD (palette, sensitivity, freeze, export, about) that controls
- * it. The mic-enable button here is a temporary stand-in for the dedicated
- * permission-flow screen landing in a later step.
+ * it. By the time this mounts, an audio source is already running — mic
+ * permission / upload / demo selection happens upstream in PermissionStep.
  */
-export function CanvasStage() {
+export function CanvasStage({ soundEngine }: CanvasStageProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const soundEngineRef = useRef<SoundEngine | null>(null)
   const renderEngineRef = useRef<RenderEngine | null>(null)
-  const [micStatus, setMicStatus] = useState<SoundEngineStatus>('idle')
 
   const [activePaletteName, setActivePaletteName] = useState(DEFAULT_PALETTE.name)
   const [sensitivity, setSensitivity] = useState(1)
@@ -32,7 +35,6 @@ export function CanvasStage() {
   const sensitivityRef = useRef(sensitivity)
   const frozenRef = useRef(isFrozen)
 
-  if (!soundEngineRef.current) soundEngineRef.current = new SoundEngine()
   if (!renderEngineRef.current) renderEngineRef.current = new RenderEngine(DEFAULT_PALETTE.colors)
 
   useEffect(() => {
@@ -54,7 +56,6 @@ export function CanvasStage() {
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
-    const soundEngine = soundEngineRef.current!
     const renderEngine = renderEngineRef.current!
 
     let width = 0
@@ -98,14 +99,7 @@ export function CanvasStage() {
       cancelAnimationFrame(frameId)
       resizeObserver.disconnect()
     }
-  }, [])
-
-  useEffect(() => {
-    const soundEngine = soundEngineRef.current
-    return () => {
-      soundEngine?.stop()
-    }
-  }, [])
+  }, [soundEngine])
 
   useEffect(() => {
     let hideTimeout: number | undefined
@@ -131,16 +125,6 @@ export function CanvasStage() {
     }
   }, [])
 
-  const enableMic = async () => {
-    setMicStatus('starting')
-    try {
-      await soundEngineRef.current!.startMic()
-      setMicStatus('running')
-    } catch {
-      setMicStatus('error')
-    }
-  }
-
   const handleExport = () => {
     if (canvasRef.current) {
       exportCanvasPng(canvasRef.current, `resonance-${Date.now()}.png`)
@@ -148,28 +132,14 @@ export function CanvasStage() {
   }
 
   return (
-    <div className="fixed inset-0">
+    <motion.div
+      className="absolute inset-0"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.8, ease: 'easeOut' }}
+    >
       <canvas ref={canvasRef} className="h-full w-full" />
-      {micStatus !== 'running' && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/40">
-          <div className="flex flex-col items-center gap-4 text-center">
-            {micStatus === 'error' ? (
-              <p className="max-w-xs font-sans text-sm text-white/70">
-                Microphone access was denied. File upload fallback is coming soon.
-              </p>
-            ) : (
-              <button
-                type="button"
-                onClick={enableMic}
-                disabled={micStatus === 'starting'}
-                className="rounded-full border border-white/30 px-6 py-3 font-sans text-sm tracking-wide text-white/90 transition hover:border-white/60 hover:bg-white/10 disabled:opacity-50"
-              >
-                {micStatus === 'starting' ? 'Requesting…' : 'Enable Microphone'}
-              </button>
-            )}
-          </div>
-        </div>
-      )}
 
       <Hud
         visible={hudVisible}
@@ -185,6 +155,6 @@ export function CanvasStage() {
       />
 
       <AboutOverlay open={aboutOpen} onClose={() => setAboutOpen(false)} />
-    </div>
+    </motion.div>
   )
 }
