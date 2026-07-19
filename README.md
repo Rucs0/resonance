@@ -20,14 +20,17 @@ Built for Hack the Arts 2026, under the theme *"create art that wouldn't exist w
    - **Mid** shifts particle hue in a gentle "breathing" range.
    - **Treble** spawns a second tier of short-lived, brighter "spark" particles for fine detail.
 4. **Memory.** Instead of clearing the canvas each frame, a translucent fill is drawn over it and particles render with additive (`lighter`) blending. Trails accumulate rather than reset, so the piece is literally shaped by everything that's been heard so far — freeze it at any point and export a high-resolution still.
+5. **Rhythm.** A spectral-flux onset detector (the bin-to-bin rise in the magnitude spectrum, checked against an adaptive threshold from recent history) picks out actual beats and hits — claps, kicks, a sung syllable starting — rather than just reacting to raw loudness. Each detected beat fires a synchronized expanding pulse ring, a burst of extra spark particles, and a brief glow boost across the whole piece.
 
 ## Features
 
 - Live microphone input, audio file upload, or a one-click procedurally synthesized demo track (no mic required)
 - Five curated color palettes (Aurora, Ember, Tide, Nocturne, Bloom) — particles sample from the active palette, not the full rainbow
+- **Beat/onset detection** — true spectral-flux rhythm detection (not just amplitude) triggers a synced visual pulse on every detected beat
 - Sensitivity slider, freeze toggle, and 2–3x high-resolution PNG export
+- **Time-lapse video export with audio** — records the canvas and the live audio together (via `MediaRecorder` + `captureStream`) into a downloadable clip, so you can capture the piece actually happening, not just a final frame
 - Auto-hiding HUD so the art stays the focus
-- Graceful fallbacks: denied mic, silent room, resized/rotated viewport
+- Graceful fallbacks: denied mic, silent room, resized/rotated viewport, unsupported browsers (video export hides itself if `MediaRecorder`/`captureStream` aren't available)
 - Device-aware performance scaling so it stays close to 60fps on phones, not just desktop
 
 ## Tech stack
@@ -52,13 +55,15 @@ src/
     palettes.ts         Curated color palettes
     color.ts            hex -> HSL conversion
     exportImage.ts       High-resolution PNG export
+    exportVideo.ts       Time-lapse video export (canvas + audio) via MediaRecorder
+    download.ts          Shared blob-download helper
     deviceTier.ts       Particle-budget / DPR scaling for weaker devices
     types.ts            Shared AudioBands type + sensitivity scaling
   components/
     Landing.tsx          Title screen
     PermissionStep.tsx   Mic request + upload/demo fallback
     CanvasStage.tsx      Canvas + render loop + HUD wiring
-    Hud.tsx               Palette, sensitivity, freeze, export, about
+    Hud.tsx               Palette, sensitivity, freeze, export, record, about
     AboutOverlay.tsx      Concept + theme-fit statement
 ```
 
