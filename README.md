@@ -8,7 +8,7 @@ Built for Hack the Arts 2026, under the theme *"create art that wouldn't exist w
 
 ![Demo GIF placeholder — replace with an actual capture of Resonance in action](docs/demo.gif)
 
-**Live demo:** [resonance.vercel.app](https://resonance.vercel.app) *(replace with your deployed URL)*
+**Live demo:** [resonance-six-ivory.vercel.app](https://resonance-six-ivory.vercel.app)
 
 ## How it works
 
